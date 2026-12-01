@@ -5,11 +5,11 @@ namespace ModxAgent;
 /**
  * Проверка доступа и выбор действия.
  * Настройки в системных настройках MODX:
- * modx_agent.api_key, modx_agent.allowed_ips, modx_agent.allow_write, modx_agent.user.
+ * modx_agent.api_key, modx_agent.allowed_ips, modx_agent.allow_write, modx_agent.allow_file_write, modx_agent.user.
  */
 class Agent
 {
-    private const WRITE_ACTIONS = ['create_resource', 'update_resource', 'create_chunk', 'update_chunk'];
+    private const WRITE_ACTIONS = ['create_resource', 'update_resource', 'create_chunk', 'update_chunk', 'update_file'];
 
     /** @var \modX */
     private $modx;
@@ -83,6 +83,8 @@ class Agent
                 return (new Files())->all($params);
             case 'get_file':
                 return (new Files())->one($params);
+            case 'update_file':
+                return $this->updateFile($params);
         }
 
         throw new AgentException('UNKNOWN_ACTION', 'Неизвестное действие', 404);
@@ -163,18 +165,42 @@ class Agent
     }
 
     /**
+     * Изменение файла. Нужен ещё и отдельный выключатель modx_agent.allow_file_write:
+     * запись PHP-файла позволяет выполнить на сайте любой код.
+     * Параметр clear_cache сбрасывает кеш MODX после записи.
+     */
+    private function updateFile(array $params): array
+    {
+        if (!$this->modx->getOption('modx_agent.allow_file_write', null, false)) {
+            throw new AgentException('FILE_WRITE_DISABLED', 'Запись файлов выключена: modx_agent.allow_file_write', 403);
+        }
+
+        $result = (new Files())->update($params);
+        $result['cache_cleared'] = false;
+
+        if (!empty($params['clear_cache'])) {
+            $this->modx->getCacheManager()->refresh();
+            $result['cache_cleared'] = true;
+        }
+
+        return $result;
+    }
+
+    /**
      * Проверка связи: версии агента, MODX и PHP, включена ли запись. Содержимое сайта не читает.
      */
     private function ping(): array
     {
         $version = (array) $this->modx->getVersionData();
+        $write = (bool) $this->modx->getOption('modx_agent.allow_write', null, false);
 
         return [
             'agent' => MODX_AGENT,
             'modx' => (string) ($version['full_version'] ?? ''),
             'php' => PHP_VERSION,
             'time' => date('c'),
-            'write' => (bool) $this->modx->getOption('modx_agent.allow_write', null, false),
+            'write' => $write,
+            'file_write' => $write && (bool) $this->modx->getOption('modx_agent.allow_file_write', null, false),
         ];
     }
 
