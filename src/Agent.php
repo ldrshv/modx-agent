@@ -3,7 +3,7 @@
 namespace ModxAgent;
 
 /**
- * Проверка доступа и действия агента.
+ * Проверка доступа и выбор действия. Все действия только читают.
  * Настройки в системных настройках MODX: modx_agent.api_key, modx_agent.allowed_ips.
  */
 class Agent
@@ -48,9 +48,61 @@ class Agent
         switch ($action) {
             case 'ping':
                 return $this->ping();
+            case 'list_resources':
+                return (new Resources($this->modx))->all($params);
+            case 'get_resource':
+                return (new Resources($this->modx))->one($params);
+            case 'list_chunks':
+                return (new Elements($this->modx))->all('chunk', $params);
+            case 'get_chunk':
+                return (new Elements($this->modx))->one('chunk', $params);
+            case 'list_templates':
+                return (new Elements($this->modx))->all('template', $params);
+            case 'get_template':
+                return (new Elements($this->modx))->one('template', $params);
+            case 'list_tvs':
+                return (new Elements($this->modx))->all('tv', $params);
+            case 'get_tv':
+                return (new Elements($this->modx))->one('tv', $params);
+            case 'list_files':
+                return (new Files())->all($params);
+            case 'get_file':
+                return (new Files())->one($params);
         }
 
         throw new AgentException('UNKNOWN_ACTION', 'Неизвестное действие', 404);
+    }
+
+    /**
+     * Строковый параметр запроса. Массивы и объекты считаются пустым значением.
+     */
+    public static function text(array $params, string $key): string
+    {
+        return isset($params[$key]) && is_scalar($params[$key]) ? trim((string) $params[$key]) : '';
+    }
+
+    /**
+     * Числовой параметр запроса или null, если не передан.
+     */
+    public static function number(array $params, string $key): ?int
+    {
+        return isset($params[$key]) && is_numeric($params[$key]) ? (int) $params[$key] : null;
+    }
+
+    /**
+     * Параметры limit и offset с ограничением сверху.
+     *
+     * @return int[] [limit, offset]
+     */
+    public static function page(array $params, int $default, int $max): array
+    {
+        $limit = self::number($params, 'limit');
+        $offset = self::number($params, 'offset');
+
+        return [
+            max(1, min($max, $limit === null ? $default : $limit)),
+            max(0, $offset === null ? 0 : $offset),
+        ];
     }
 
     /**

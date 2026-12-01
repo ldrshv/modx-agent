@@ -5,7 +5,7 @@
  * Роутер, ZoomX и установка через менеджер пакетов не нужны.
  */
 
-define('MODX_AGENT', '0.1.0');
+define('MODX_AGENT', '0.2.0');
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -14,7 +14,7 @@ header('X-Robots-Tag: noindex, nofollow');
 function modx_agent_respond(int $status, array $payload): void
 {
     http_response_code($status);
-    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR);
     exit;
 }
 
@@ -38,8 +38,9 @@ function modx_agent_core_config(): ?string
     return null;
 }
 
-require_once __DIR__ . '/src/AgentException.php';
-require_once __DIR__ . '/src/Agent.php';
+foreach (['AgentException', 'Agent', 'Resources', 'Elements', 'Files'] as $class) {
+    require_once __DIR__ . '/src/' . $class . '.php';
+}
 
 try {
     $coreConfig = modx_agent_core_config();
@@ -58,8 +59,8 @@ try {
     $agent->authorize();
 
     $body = json_decode((string) file_get_contents('php://input'), true);
-    $params = is_array($body) ? $body : [];
-    $action = (string) ($params['action'] ?? ($_GET['action'] ?? ''));
+    $params = array_merge($_GET, is_array($body) ? $body : []);
+    $action = ModxAgent\Agent::text($params, 'action');
 
     modx_agent_respond(200, ['ok' => true, 'data' => $agent->run($action, $params)]);
 } catch (ModxAgent\AgentException $exception) {
