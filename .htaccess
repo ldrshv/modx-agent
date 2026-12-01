@@ -1,0 +1,7 @@
+# Открыт только index.php. Всё остальное, включая src/ и .git, закрыто.
+RewriteEngine On
+
+# Передать заголовок Authorization в PHP (на части хостингов он теряется)
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+RewriteRule ^(?!index\.php$).+ - [F,L]

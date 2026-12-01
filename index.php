@@ -1,0 +1,69 @@
+<?php
+/**
+ * modx-agent: единственная точка входа.
+ * Папка лежит в корне сайта (/modx-agent/). MODX находится по config.core.php.
+ * Роутер, ZoomX и установка через менеджер пакетов не нужны.
+ */
+
+define('MODX_AGENT', '0.1.0');
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+header('X-Robots-Tag: noindex, nofollow');
+
+function modx_agent_respond(int $status, array $payload): void
+{
+    http_response_code($status);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function modx_agent_fail(int $status, string $code, string $message): void
+{
+    modx_agent_respond($status, ['ok' => false, 'error' => ['code' => $code, 'message' => $message]]);
+}
+
+function modx_agent_core_config(): ?string
+{
+    $dir = __DIR__;
+
+    for ($i = 0; $i < 5; $i++) {
+        $dir = dirname($dir);
+
+        if (is_file($dir . '/config.core.php')) {
+            return $dir . '/config.core.php';
+        }
+    }
+
+    return null;
+}
+
+require_once __DIR__ . '/src/AgentException.php';
+require_once __DIR__ . '/src/Agent.php';
+
+try {
+    $coreConfig = modx_agent_core_config();
+
+    if ($coreConfig === null) {
+        modx_agent_fail(500, 'MODX_NOT_FOUND', 'Не найден config.core.php');
+    }
+
+    require_once $coreConfig;
+    require_once MODX_CORE_PATH . 'model/modx/modx.class.php';
+
+    $modx = new modX();
+    $modx->initialize('web', ['session_enabled' => false]);
+
+    $agent = new ModxAgent\Agent($modx);
+    $agent->authorize();
+
+    $body = json_decode((string) file_get_contents('php://input'), true);
+    $params = is_array($body) ? $body : [];
+    $action = (string) ($params['action'] ?? ($_GET['action'] ?? ''));
+
+    modx_agent_respond(200, ['ok' => true, 'data' => $agent->run($action, $params)]);
+} catch (ModxAgent\AgentException $exception) {
+    modx_agent_fail($exception->getStatus(), $exception->getErrorCode(), $exception->getMessage());
+} catch (Throwable $exception) {
+    modx_agent_fail(500, 'SERVER_ERROR', 'Внутренняя ошибка modx-agent');
+}
