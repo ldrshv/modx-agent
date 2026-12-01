@@ -3,7 +3,7 @@
 namespace ModxAgent;
 
 /**
- * Чтение элементов MODX: чанки, шаблоны, TV.
+ * Элементы MODX: чтение чанков, шаблонов и TV, создание и изменение чанков.
  */
 class Elements
 {
@@ -24,6 +24,8 @@ class Elements
             'list' => ['id', 'name', 'caption', 'description', 'type', 'category'],
         ],
     ];
+
+    private const CHUNK_FIELDS = ['name', 'description', 'category', 'content'];
 
     /** @var \modX */
     private $modx;
@@ -79,22 +81,7 @@ class Elements
      */
     public function one(string $type, array $params): array
     {
-        $config = self::TYPES[$type];
-        $id = Agent::number($params, 'id');
-        $name = Agent::text($params, 'name');
-
-        if ($id !== null) {
-            $element = $this->modx->getObject($config['class'], $id);
-        } elseif ($name !== '') {
-            $element = $this->modx->getObject($config['class'], [$config['name'] => $name]);
-        } else {
-            throw new AgentException('BAD_REQUEST', 'Нужен id или name', 400);
-        }
-
-        if (!$element) {
-            throw new AgentException('NOT_FOUND', 'Элемент не найден', 404);
-        }
-
+        $element = $this->find($type, $params);
         $data = $element->toArray();
         $elementId = (int) $element->get('id');
 
@@ -112,6 +99,92 @@ class Elements
         }
 
         return $data;
+    }
+
+    /**
+     * Создаёт чанк.
+     * Параметры: fields (обязательно name; ещё content, description, category).
+     */
+    public function createChunk(array $params): array
+    {
+        $fields = Agent::fields($params, self::CHUNK_FIELDS);
+
+        if (trim((string) ($fields['name'] ?? '')) === '') {
+            throw new AgentException('BAD_REQUEST', 'Нужен fields.name', 400);
+        }
+
+        $data = array_merge($this->chunkData($fields), ['clearCache' => 1]);
+        $object = (new Writer($this->modx))->run('element/chunk/create', $data);
+        $id = (int) ($object['id'] ?? 0);
+
+        if ($id <= 0) {
+            throw new AgentException('SERVER_ERROR', 'Процессор не вернул id нового чанка', 500);
+        }
+
+        return ['id' => $id];
+    }
+
+    /**
+     * Меняет поля чанка. Остальные поля остаются как были.
+     * Параметры: id или name, fields (name, content, description, category).
+     */
+    public function updateChunk(array $params): array
+    {
+        $fields = Agent::fields($params, self::CHUNK_FIELDS);
+        $chunk = $this->find('chunk', $params);
+        $id = (int) $chunk->get('id');
+        $before = [];
+
+        foreach (array_keys($fields) as $key) {
+            $before[$key] = $key === 'content' ? (string) $chunk->getContent() : $chunk->get($key);
+        }
+
+        // Процессору нужны все поля: непереданные он сбросил бы
+        $data = array_merge($chunk->toArray(), $this->chunkData($fields), ['id' => $id, 'clearCache' => 1]);
+        unset($data['content']);
+
+        (new Writer($this->modx))->run('element/chunk/update', $data);
+
+        return ['id' => $id, 'changed' => array_keys($fields), 'before' => $before];
+    }
+
+    /**
+     * Элемент по id или имени.
+     *
+     * @return \modElement
+     */
+    private function find(string $type, array $params)
+    {
+        $config = self::TYPES[$type];
+        $id = Agent::number($params, 'id');
+        $name = Agent::text($params, 'name');
+
+        if ($id !== null) {
+            $element = $this->modx->getObject($config['class'], $id);
+        } elseif ($name !== '') {
+            $element = $this->modx->getObject($config['class'], [$config['name'] => $name]);
+        } else {
+            throw new AgentException('BAD_REQUEST', 'Нужен id или name', 400);
+        }
+
+        if (!$element) {
+            throw new AgentException('NOT_FOUND', 'Элемент не найден', 404);
+        }
+
+        return $element;
+    }
+
+    /**
+     * В базе содержимое чанка лежит в поле snippet.
+     */
+    private function chunkData(array $fields): array
+    {
+        if (array_key_exists('content', $fields)) {
+            $fields['snippet'] = (string) $fields['content'];
+            unset($fields['content']);
+        }
+
+        return $fields;
     }
 
     /**

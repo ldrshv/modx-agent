@@ -5,7 +5,7 @@
  * Роутер, ZoomX и установка через менеджер пакетов не нужны.
  */
 
-define('MODX_AGENT', '0.2.0');
+define('MODX_AGENT', '0.3.0');
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -38,7 +38,7 @@ function modx_agent_core_config(): ?string
     return null;
 }
 
-foreach (['AgentException', 'Agent', 'Resources', 'Elements', 'Files'] as $class) {
+foreach (['AgentException', 'Agent', 'Writer', 'Resources', 'Elements', 'Files'] as $class) {
     require_once __DIR__ . '/src/' . $class . '.php';
 }
 

@@ -3,11 +3,14 @@
 namespace ModxAgent;
 
 /**
- * Проверка доступа и выбор действия. Все действия только читают.
- * Настройки в системных настройках MODX: modx_agent.api_key, modx_agent.allowed_ips.
+ * Проверка доступа и выбор действия.
+ * Настройки в системных настройках MODX:
+ * modx_agent.api_key, modx_agent.allowed_ips, modx_agent.allow_write, modx_agent.user.
  */
 class Agent
 {
+    private const WRITE_ACTIONS = ['create_resource', 'update_resource', 'create_chunk', 'update_chunk'];
+
     /** @var \modX */
     private $modx;
 
@@ -45,6 +48,10 @@ class Agent
 
     public function run(string $action, array $params): array
     {
+        if (in_array($action, self::WRITE_ACTIONS, true)) {
+            $this->assertWritable();
+        }
+
         switch ($action) {
             case 'ping':
                 return $this->ping();
@@ -52,10 +59,18 @@ class Agent
                 return (new Resources($this->modx))->all($params);
             case 'get_resource':
                 return (new Resources($this->modx))->one($params);
+            case 'create_resource':
+                return (new Resources($this->modx))->create($params);
+            case 'update_resource':
+                return (new Resources($this->modx))->update($params);
             case 'list_chunks':
                 return (new Elements($this->modx))->all('chunk', $params);
             case 'get_chunk':
                 return (new Elements($this->modx))->one('chunk', $params);
+            case 'create_chunk':
+                return (new Elements($this->modx))->createChunk($params);
+            case 'update_chunk':
+                return (new Elements($this->modx))->updateChunk($params);
             case 'list_templates':
                 return (new Elements($this->modx))->all('template', $params);
             case 'get_template':
@@ -106,7 +121,49 @@ class Agent
     }
 
     /**
-     * Проверка связи: версии агента, MODX и PHP. Содержимое сайта не читает.
+     * Параметр fields для записи: только разрешённые поля, только простые значения.
+     *
+     * @param string[] $allowed
+     */
+    public static function fields(array $params, array $allowed): array
+    {
+        $fields = $params['fields'] ?? null;
+
+        if (!is_array($fields) || $fields === []) {
+            throw new AgentException('BAD_REQUEST', 'Нужен непустой объект fields', 400);
+        }
+
+        $unknown = array_diff(array_keys($fields), $allowed);
+
+        if ($unknown !== []) {
+            throw new AgentException('BAD_REQUEST', 'Эти поля менять нельзя: ' . implode(', ', $unknown), 400);
+        }
+
+        foreach ($fields as $value) {
+            if (!is_scalar($value)) {
+                throw new AgentException('BAD_REQUEST', 'Значения полей должны быть строками, числами или true/false', 400);
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * Запись разрешена только запросом POST и только при modx_agent.allow_write = Да.
+     */
+    private function assertWritable(): void
+    {
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
+            throw new AgentException('METHOD_NOT_ALLOWED', 'Запись только запросом POST', 405);
+        }
+
+        if (!$this->modx->getOption('modx_agent.allow_write', null, false)) {
+            throw new AgentException('WRITE_DISABLED', 'Запись выключена: modx_agent.allow_write', 403);
+        }
+    }
+
+    /**
+     * Проверка связи: версии агента, MODX и PHP, включена ли запись. Содержимое сайта не читает.
      */
     private function ping(): array
     {
@@ -117,6 +174,7 @@ class Agent
             'modx' => (string) ($version['full_version'] ?? ''),
             'php' => PHP_VERSION,
             'time' => date('c'),
+            'write' => (bool) $this->modx->getOption('modx_agent.allow_write', null, false),
         ];
     }
 
