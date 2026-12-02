@@ -3,7 +3,7 @@
 namespace ModxAgent;
 
 /**
- * Файлы сайта: чтение, поиск и изменение. Только внутри корня сайта, только текстовые типы.
+ * Файлы сайта: чтение, поиск, создание и изменение. Только внутри корня сайта, только текстовые типы.
  * Закрыты: скрытые файлы и папки (.git, .env, .htaccess), config.core.php, config.inc.php,
  * папки core/config, core/cache, core/packages.
  * Для записи дополнительно закрыты: папка самого агента, core/model, core/xpdo, manager, connectors.
@@ -198,6 +198,89 @@ class Files
             'files_scanned' => $filesScanned,
             'truncated' => $truncated,
             'matches' => $matches,
+        ];
+    }
+
+    /**
+     * Создаёт новый текстовый файл. Если файл уже существует — 409 ALREADY_EXISTS.
+     * Недостающие родительские папки создаются автоматически.
+     * Параметры: path, content.
+     */
+    public function create(array $params): array
+    {
+        $rawPath = Agent::text($params, 'path');
+
+        if ($rawPath === '' || strpos($rawPath, "\0") !== false) {
+            throw new AgentException('BAD_REQUEST', 'Нужен корректный path', 400);
+        }
+
+        if (!isset($params['content']) || !is_string($params['content'])) {
+            throw new AgentException('BAD_REQUEST', 'Нужен content (строка)', 400);
+        }
+
+        $content = $params['content'];
+        $this->assertValidContent($content);
+
+        $normalized = ltrim(str_replace('\\', '/', $rawPath), '/');
+        $segments = array_values(array_filter(explode('/', $normalized), 'strlen'));
+
+        if ($segments === []) {
+            throw new AgentException('BAD_REQUEST', 'Нужен path файла', 400);
+        }
+
+        foreach ($segments as $segment) {
+            if ($segment === '.' || $segment === '..' || $segment[0] === '.') {
+                throw new AgentException('FORBIDDEN_PATH', 'Недопустимый сегмент пути: ' . $segment, 403);
+            }
+        }
+
+        $filename = end($segments);
+
+        if (in_array($filename, self::DENIED_NAMES, true)) {
+            throw new AgentException('FORBIDDEN_PATH', 'Создание этого файла закрыто', 403);
+        }
+
+        $extension = strtolower((string) pathinfo($filename, PATHINFO_EXTENSION));
+
+        if (!in_array($extension, self::TEXT_EXTENSIONS, true)) {
+            throw new AgentException('UNSUPPORTED_TYPE', 'С этим типом файла работать нельзя', 415);
+        }
+
+        $target = $this->root . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $segments);
+
+        if (!$this->allowed($target)) {
+            throw new AgentException('FORBIDDEN_PATH', 'Доступ к этому пути закрыт', 403);
+        }
+
+        foreach ($this->writeDenied as $denied) {
+            if ($target === $denied || strpos($target, $denied . DIRECTORY_SEPARATOR) === 0) {
+                throw new AgentException('FORBIDDEN_PATH', 'Запись в эту папку закрыта', 403);
+            }
+        }
+
+        if (file_exists($target)) {
+            throw new AgentException('ALREADY_EXISTS', 'Файл уже существует', 409);
+        }
+
+        $dir = dirname($target);
+
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            throw new AgentException('WRITE_FAILED', 'Не удалось создать папку для файла', 500);
+        }
+
+        $realDir = realpath($dir);
+
+        if ($realDir === false || !$this->allowed($realDir)) {
+            throw new AgentException('FORBIDDEN_PATH', 'Доступ к папке закрыт', 403);
+        }
+
+        $finalPath = $realDir . DIRECTORY_SEPARATOR . $filename;
+        $this->writeAtomic($finalPath, $content);
+
+        return [
+            'path' => $this->relative($finalPath),
+            'size' => strlen($content),
+            'hash' => sha1($content),
         ];
     }
 

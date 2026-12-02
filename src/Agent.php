@@ -11,8 +11,17 @@ class Agent
 {
     private const WRITE_ACTIONS = [
         'create_resource', 'update_resource', 'create_chunk', 'update_chunk',
-        'update_file', 'edit_file', 'run_processor',
+        'create_file', 'update_file', 'edit_file', 'batch', 'run_processor',
     ];
+
+    private const BATCH_ACTIONS = [
+        'create_file', 'update_file', 'edit_file',
+        'create_chunk', 'update_chunk',
+        'create_resource', 'update_resource',
+    ];
+
+    private const FILE_WRITE_ACTIONS = ['create_file', 'update_file', 'edit_file'];
+    private const MAX_BATCH_OPS = 20;
 
     /**
      * Процессоры, которые через агент не запускаются: файловый менеджер (в обход ограничений Files),
@@ -96,10 +105,14 @@ class Agent
                 return (new Files())->many($params);
             case 'search_files':
                 return (new Files())->search($params);
+            case 'create_file':
+                return $this->writeFile($params, 'create');
             case 'update_file':
                 return $this->writeFile($params, 'update');
             case 'edit_file':
                 return $this->writeFile($params, 'edit');
+            case 'batch':
+                return $this->batch($params);
             case 'run_processor':
                 return $this->runProcessor($params);
         }
@@ -182,8 +195,7 @@ class Agent
     }
 
     /**
-     * Изменение файла (update или edit). Нужен отдельный выключатель modx_agent.allow_file_write:
-     * запись PHP-файла позволяет выполнить на сайте любой код.
+     * Создание или изменение файла (create, update, edit). Нужен отдельный выключатель modx_agent.allow_file_write.
      * Параметр clear_cache сбрасывает кеш MODX после записи.
      */
     private function writeFile(array $params, string $method): array
@@ -193,7 +205,15 @@ class Agent
         }
 
         $files = new Files();
-        $result = $method === 'edit' ? $files->edit($params) : $files->update($params);
+
+        if ($method === 'create') {
+            $result = $files->create($params);
+        } elseif ($method === 'edit') {
+            $result = $files->edit($params);
+        } else {
+            $result = $files->update($params);
+        }
+
         $result['cache_cleared'] = false;
 
         if (!empty($params['clear_cache'])) {
@@ -202,6 +222,104 @@ class Agent
         }
 
         return $result;
+    }
+
+    /**
+     * Пакетное выполнение нескольких операций записи (файлы, чанки, ресурсы) за один запрос.
+     * Параметры: operations (массив до 20 операций с полем action), clear_cache (сбросить кеш один раз в конце).
+     */
+    private function batch(array $params): array
+    {
+        $operations = $params['operations'] ?? null;
+
+        if (!is_array($operations) || $operations === []) {
+            throw new AgentException('BAD_REQUEST', 'Нужен непустой массив operations', 400);
+        }
+
+        if (count($operations) > self::MAX_BATCH_OPS) {
+            throw new AgentException('BAD_REQUEST', 'В одном пакете не больше ' . self::MAX_BATCH_OPS . ' операций', 400);
+        }
+
+        $needsFileWrite = false;
+
+        foreach ($operations as $index => $op) {
+            if (!is_array($op)) {
+                throw new AgentException('BAD_REQUEST', 'Операция #' . ($index + 1) . ' должна быть объектом', 400);
+            }
+
+            $opAction = self::text($op, 'action');
+
+            if (!in_array($opAction, self::BATCH_ACTIONS, true)) {
+                throw new AgentException('BAD_REQUEST', 'Операция #' . ($index + 1) . ': недопустимое действие ' . $opAction, 400);
+            }
+
+            if (in_array($opAction, self::FILE_WRITE_ACTIONS, true)) {
+                $needsFileWrite = true;
+            }
+        }
+
+        if ($needsFileWrite && !$this->modx->getOption('modx_agent.allow_file_write', null, false)) {
+            throw new AgentException('FILE_WRITE_DISABLED', 'Запись файлов выключена: modx_agent.allow_file_write', 403);
+        }
+
+        $files = new Files();
+        $elements = new Elements($this->modx);
+        $resources = new Resources($this->modx);
+        $results = [];
+
+        foreach ($operations as $index => $op) {
+            $opAction = self::text($op, 'action');
+
+            try {
+                switch ($opAction) {
+                    case 'create_file':
+                        $data = $files->create($op);
+                        break;
+                    case 'update_file':
+                        $data = $files->update($op);
+                        break;
+                    case 'edit_file':
+                        $data = $files->edit($op);
+                        break;
+                    case 'create_chunk':
+                        $data = $elements->createChunk($op);
+                        break;
+                    case 'update_chunk':
+                        $data = $elements->updateChunk($op);
+                        break;
+                    case 'create_resource':
+                        $data = $resources->create($op);
+                        break;
+                    case 'update_resource':
+                        $data = $resources->update($op);
+                        break;
+                    default:
+                        throw new AgentException('BAD_REQUEST', 'Неизвестное действие ' . $opAction, 400);
+                }
+
+                $results[] = ['index' => $index, 'action' => $opAction, 'ok' => true, 'data' => $data];
+            } catch (AgentException $exception) {
+                $results[] = [
+                    'index' => $index,
+                    'action' => $opAction,
+                    'ok' => false,
+                    'error' => ['code' => $exception->getErrorCode(), 'message' => $exception->getMessage()],
+                ];
+            }
+        }
+
+        $cacheCleared = false;
+
+        if (!empty($params['clear_cache'])) {
+            $this->modx->getCacheManager()->refresh();
+            $cacheCleared = true;
+        }
+
+        return [
+            'count' => count($results),
+            'cache_cleared' => $cacheCleared,
+            'results' => $results,
+        ];
     }
 
     /**
