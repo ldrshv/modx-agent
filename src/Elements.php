@@ -75,7 +75,8 @@ class Elements
 
     /**
      * Один элемент со всеми полями.
-     * Чанк и шаблон: content (для статичных — из файла). Шаблон: tvs — id привязанных TV.
+     * Чанк и шаблон: content (для статичных — из файла) и resolved_static_file (реальный путь от корня сайта).
+     * Шаблон: tvs — id привязанных TV.
      * TV: templates — id шаблонов, к которым он привязан.
      * Параметры: id или name.
      */
@@ -93,6 +94,12 @@ class Elements
 
         unset($data['snippet']);
         $data['content'] = (string) $element->getContent();
+
+        $resolved = $this->resolveStaticFile($element);
+
+        if ($resolved !== null) {
+            $data['resolved_static_file'] = $resolved;
+        }
 
         if ($type === 'template') {
             $data['tvs'] = $this->links('templateid', $elementId, 'tmplvarid');
@@ -146,6 +153,42 @@ class Elements
         (new Writer($this->modx))->run('element/chunk/update', $data);
 
         return ['id' => $id, 'changed' => array_keys($fields), 'before' => $before];
+    }
+
+    /**
+     * Реальный путь статичного файла относительно корня сайта (с учётом медиаисточника).
+     */
+    private function resolveStaticFile(\modElement $element): ?string
+    {
+        if (!$element->get('static') || trim((string) $element->get('static_file')) === '') {
+            return null;
+        }
+
+        if (!method_exists($element, 'getSourceFile')) {
+            return null;
+        }
+
+        $sourceFile = (string) $element->getSourceFile();
+
+        if ($sourceFile === '') {
+            return null;
+        }
+
+        $root = defined('MODX_BASE_PATH') ? realpath(MODX_BASE_PATH) : false;
+
+        if ($root === false) {
+            return null;
+        }
+
+        $root = rtrim($root, DIRECTORY_SEPARATOR);
+        $real = realpath($sourceFile);
+        $target = $real !== false ? $real : $sourceFile;
+
+        if (strpos($target, $root . DIRECTORY_SEPARATOR) === 0) {
+            return str_replace(DIRECTORY_SEPARATOR, '/', ltrim(substr($target, strlen($root)), DIRECTORY_SEPARATOR));
+        }
+
+        return null;
     }
 
     /**

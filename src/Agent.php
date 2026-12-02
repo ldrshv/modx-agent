@@ -10,7 +10,8 @@ namespace ModxAgent;
 class Agent
 {
     private const WRITE_ACTIONS = [
-        'create_resource', 'update_resource', 'create_chunk', 'update_chunk', 'update_file', 'run_processor',
+        'create_resource', 'update_resource', 'create_chunk', 'update_chunk',
+        'update_file', 'edit_file', 'run_processor',
     ];
 
     /**
@@ -91,8 +92,14 @@ class Agent
                 return (new Files())->all($params);
             case 'get_file':
                 return (new Files())->one($params);
+            case 'get_files':
+                return (new Files())->many($params);
+            case 'search_files':
+                return (new Files())->search($params);
             case 'update_file':
-                return $this->updateFile($params);
+                return $this->writeFile($params, 'update');
+            case 'edit_file':
+                return $this->writeFile($params, 'edit');
             case 'run_processor':
                 return $this->runProcessor($params);
         }
@@ -175,17 +182,18 @@ class Agent
     }
 
     /**
-     * Изменение файла. Нужен ещё и отдельный выключатель modx_agent.allow_file_write:
+     * Изменение файла (update или edit). Нужен отдельный выключатель modx_agent.allow_file_write:
      * запись PHP-файла позволяет выполнить на сайте любой код.
      * Параметр clear_cache сбрасывает кеш MODX после записи.
      */
-    private function updateFile(array $params): array
+    private function writeFile(array $params, string $method): array
     {
         if (!$this->modx->getOption('modx_agent.allow_file_write', null, false)) {
             throw new AgentException('FILE_WRITE_DISABLED', 'Запись файлов выключена: modx_agent.allow_file_write', 403);
         }
 
-        $result = (new Files())->update($params);
+        $files = new Files();
+        $result = $method === 'edit' ? $files->edit($params) : $files->update($params);
         $result['cache_cleared'] = false;
 
         if (!empty($params['clear_cache'])) {

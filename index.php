@@ -5,7 +5,7 @@
  * Роутер, ZoomX и установка через менеджер пакетов не нужны.
  */
 
-define('MODX_AGENT', '0.5.0');
+define('MODX_AGENT', '0.6.0');
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');

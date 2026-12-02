@@ -3,7 +3,7 @@
 namespace ModxAgent;
 
 /**
- * Файлы сайта: чтение и изменение. Только внутри корня сайта, только текстовые типы.
+ * Файлы сайта: чтение, поиск и изменение. Только внутри корня сайта, только текстовые типы.
  * Закрыты: скрытые файлы и папки (.git, .env, .htaccess), config.core.php, config.inc.php,
  * папки core/config, core/cache, core/packages.
  * Для записи дополнительно закрыты: папка самого агента, core/model, core/xpdo, manager, connectors.
@@ -12,6 +12,10 @@ class Files
 {
     private const MAX_SIZE = 524288;
     private const MAX_ENTRIES = 500;
+    private const MAX_BATCH_FILES = 20;
+    private const MAX_BATCH_BYTES = 1048576;
+    private const MAX_SEARCH_MATCHES = 200;
+    private const MAX_SEARCH_LINE = 300;
     private const DENIED_NAMES = ['config.core.php', 'config.inc.php'];
     private const TEXT_EXTENSIONS = [
         'php', 'tpl', 'html', 'htm', 'css', 'scss', 'less', 'js', 'ts', 'vue',
@@ -63,8 +67,8 @@ class Files
     }
 
     /**
-     * Содержимое папки, без вложенных.
-     * Параметры: path (от корня сайта, пусто — корень).
+     * Содержимое папки.
+     * Параметры: path (от корня сайта, пусто — корень), depth (1..4, по умолчанию 1).
      */
     public function all(array $params): array
     {
@@ -74,36 +78,19 @@ class Files
             throw new AgentException('NOT_A_DIRECTORY', 'Это не папка', 400);
         }
 
+        $depth = Agent::number($params, 'depth');
+        $maxDepth = max(1, min(4, $depth === null ? 1 : $depth));
         $items = [];
         $truncated = false;
 
-        foreach ((array) scandir($dir) as $name) {
-            if ($name === '.' || $name === '..') {
-                continue;
-            }
+        $this->scanDir($dir, 1, $maxDepth, $items, $truncated);
 
-            $full = realpath($dir . DIRECTORY_SEPARATOR . $name);
-
-            if ($full === false || !$this->allowed($full)) {
-                continue;
-            }
-
-            if (count($items) >= self::MAX_ENTRIES) {
-                $truncated = true;
-                break;
-            }
-
-            $isDir = is_dir($full);
-
-            $items[] = [
-                'name' => $name,
-                'type' => $isDir ? 'dir' : 'file',
-                'size' => $isDir ? null : (int) filesize($full),
-                'modified' => date('c', (int) filemtime($full)),
-            ];
-        }
-
-        return ['path' => $this->relative($dir), 'truncated' => $truncated, 'items' => $items];
+        return [
+            'path' => $this->relative($dir),
+            'depth' => $maxDepth,
+            'truncated' => $truncated,
+            'items' => $items,
+        ];
     }
 
     /**
@@ -125,6 +112,96 @@ class Files
     }
 
     /**
+     * Чтение нескольких файлов за один запрос.
+     * Параметры: paths (массив путей, не больше 20; суммарно не больше 1 МБ).
+     * Ошибка по отдельному файлу возвращается в его элементе и не прерывает остальные.
+     */
+    public function many(array $params): array
+    {
+        $paths = $params['paths'] ?? null;
+
+        if (!is_array($paths) || $paths === []) {
+            throw new AgentException('BAD_REQUEST', 'Нужен непустой массив paths', 400);
+        }
+
+        if (count($paths) > self::MAX_BATCH_FILES) {
+            throw new AgentException('BAD_REQUEST', 'За один запрос можно прочитать не больше ' . self::MAX_BATCH_FILES . ' файлов', 400);
+        }
+
+        $files = [];
+        $totalBytes = 0;
+
+        foreach ($paths as $rawPath) {
+            $path = is_scalar($rawPath) ? trim((string) $rawPath) : '';
+
+            try {
+                $file = $this->textFile(['path' => $path]);
+                $content = $this->read($file);
+                $size = strlen($content);
+
+                if ($totalBytes + $size > self::MAX_BATCH_BYTES) {
+                    throw new AgentException('TOO_LARGE', 'Превышен суммарный лимит ответа (1 МБ)', 413);
+                }
+
+                $totalBytes += $size;
+                $files[] = [
+                    'path' => $this->relative($file),
+                    'size' => $size,
+                    'modified' => date('c', (int) filemtime($file)),
+                    'hash' => sha1($content),
+                    'content' => $content,
+                ];
+            } catch (AgentException $exception) {
+                $files[] = [
+                    'path' => $path,
+                    'error' => ['code' => $exception->getErrorCode(), 'message' => $exception->getMessage()],
+                ];
+            }
+        }
+
+        return ['files' => $files];
+    }
+
+    /**
+     * Поиск строки по текстовым файлам в папке (аналог grep).
+     * Параметры: query (обязателен), path (папка от корня), extensions (массив или строка через запятую),
+     * case_sensitive (по умолчанию false), limit (по умолчанию 50, максимум 200).
+     */
+    public function search(array $params): array
+    {
+        $query = isset($params['query']) && is_scalar($params['query']) ? (string) $params['query'] : '';
+
+        if ($query === '') {
+            throw new AgentException('BAD_REQUEST', 'Нужен непустой query', 400);
+        }
+
+        $dir = $this->resolve(Agent::text($params, 'path'));
+
+        if (!is_dir($dir)) {
+            throw new AgentException('NOT_A_DIRECTORY', 'Это не папка', 400);
+        }
+
+        $extensions = $this->parseExtensions($params['extensions'] ?? null);
+        $caseSensitive = !empty($params['case_sensitive']);
+        $limitParam = Agent::number($params, 'limit');
+        $limit = max(1, min(self::MAX_SEARCH_MATCHES, $limitParam === null ? 50 : $limitParam));
+
+        $matches = [];
+        $truncated = false;
+        $filesScanned = 0;
+
+        $this->searchDir($dir, $query, $extensions, $caseSensitive, $limit, $matches, $truncated, $filesScanned);
+
+        return [
+            'path' => $this->relative($dir),
+            'query' => $query,
+            'files_scanned' => $filesScanned,
+            'truncated' => $truncated,
+            'matches' => $matches,
+        ];
+    }
+
+    /**
      * Заменяет содержимое существующего файла. Новые файлы не создаёт, ничего не удаляет.
      * Параметры: path, content, expected_hash (необязательно: hash из get_file; если файл
      * с тех пор изменился, запись отклоняется).
@@ -137,6 +214,234 @@ class Files
         }
 
         $content = $params['content'];
+        $file = $this->writableFile($params);
+
+        $this->assertValidContent($content);
+
+        // Прежнее содержимое должно читаться: иначе его нечем будет вернуть
+        $before = $this->read($file);
+        $this->assertExpectedHash($before, $params);
+        $this->writeAtomic($file, $content);
+
+        return [
+            'path' => $this->relative($file),
+            'size' => strlen($content),
+            'hash' => sha1($content),
+            'before' => ['size' => strlen($before), 'hash' => sha1($before), 'content' => $before],
+        ];
+    }
+
+    /**
+     * Точечная замена фрагмента в существующем файле.
+     * Параметры: path, search (непустая строка), replace (строка), replace_all (по умолчанию false),
+     * expected_hash (необязательно).
+     */
+    public function edit(array $params): array
+    {
+        if (!isset($params['search']) || !is_string($params['search']) || $params['search'] === '') {
+            throw new AgentException('BAD_REQUEST', 'Нужна непустая строка search', 400);
+        }
+
+        if (!isset($params['replace']) || !is_string($params['replace'])) {
+            throw new AgentException('BAD_REQUEST', 'Нужна строка replace', 400);
+        }
+
+        $search = $params['search'];
+        $replace = $params['replace'];
+        $replaceAll = !empty($params['replace_all']);
+
+        $file = $this->writableFile($params);
+        $before = $this->read($file);
+        $this->assertExpectedHash($before, $params);
+
+        $count = substr_count($before, $search);
+
+        if ($count === 0) {
+            throw new AgentException('NOT_FOUND', 'Фрагмент search не найден в файле', 422);
+        }
+
+        if ($count > 1 && !$replaceAll) {
+            throw new AgentException(
+                'AMBIGUOUS',
+                'Фрагмент search найден несколько раз (' . $count . '). Уточните контекст или передайте replace_all: true',
+                409
+            );
+        }
+
+        $content = str_replace($search, $replace, $before);
+        $this->assertValidContent($content);
+        $this->writeAtomic($file, $content);
+
+        return [
+            'path' => $this->relative($file),
+            'size' => strlen($content),
+            'hash' => sha1($content),
+            'replacements' => $count,
+            'before' => ['size' => strlen($before), 'hash' => sha1($before)],
+        ];
+    }
+
+    private function scanDir(string $dir, int $level, int $maxDepth, array &$items, bool &$truncated): void
+    {
+        foreach ((array) scandir($dir) as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+
+            $full = realpath($dir . DIRECTORY_SEPARATOR . $name);
+
+            if ($full === false || !$this->allowed($full)) {
+                continue;
+            }
+
+            if (count($items) >= self::MAX_ENTRIES) {
+                $truncated = true;
+                return;
+            }
+
+            $isDir = is_dir($full);
+
+            $items[] = [
+                'name' => $name,
+                'path' => $this->relative($full),
+                'type' => $isDir ? 'dir' : 'file',
+                'size' => $isDir ? null : (int) filesize($full),
+                'modified' => date('c', (int) filemtime($full)),
+            ];
+
+            if ($isDir && $level < $maxDepth) {
+                $this->scanDir($full, $level + 1, $maxDepth, $items, $truncated);
+
+                if ($truncated) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private function searchDir(
+        string $dir,
+        string $query,
+        array $extensions,
+        bool $caseSensitive,
+        int $limit,
+        array &$matches,
+        bool &$truncated,
+        int &$filesScanned
+    ): void {
+        foreach ((array) scandir($dir) as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+
+            $full = realpath($dir . DIRECTORY_SEPARATOR . $name);
+
+            if ($full === false || !$this->allowed($full)) {
+                continue;
+            }
+
+            if (is_dir($full)) {
+                $this->searchDir($full, $query, $extensions, $caseSensitive, $limit, $matches, $truncated, $filesScanned);
+
+                if ($truncated) {
+                    return;
+                }
+
+                continue;
+            }
+
+            if (!is_file($full)) {
+                continue;
+            }
+
+            $extension = strtolower((string) pathinfo($full, PATHINFO_EXTENSION));
+
+            if (!in_array($extension, $extensions, true) || (int) filesize($full) > self::MAX_SIZE) {
+                continue;
+            }
+
+            $content = @file_get_contents($full);
+
+            if ($content === false || ($content !== '' && preg_match('//u', $content) !== 1)) {
+                continue;
+            }
+
+            $filesScanned++;
+
+            if (!$this->contains($content, $query, $caseSensitive)) {
+                continue;
+            }
+
+            $rel = $this->relative($full);
+            $lines = preg_split('/\r\n|\r|\n/', $content);
+
+            foreach ($lines as $index => $line) {
+                if (!$this->contains($line, $query, $caseSensitive)) {
+                    continue;
+                }
+
+                if (count($matches) >= $limit) {
+                    $truncated = true;
+                    return;
+                }
+
+                $text = trim($line);
+
+                if (strlen($text) > self::MAX_SEARCH_LINE) {
+                    $text = function_exists('mb_substr')
+                        ? mb_substr($text, 0, self::MAX_SEARCH_LINE, 'UTF-8') . '...'
+                        : substr($text, 0, self::MAX_SEARCH_LINE) . '...';
+                }
+
+                $matches[] = [
+                    'path' => $rel,
+                    'line' => $index + 1,
+                    'text' => $text,
+                ];
+            }
+        }
+    }
+
+    private function contains(string $haystack, string $needle, bool $caseSensitive): bool
+    {
+        if ($caseSensitive) {
+            return strpos($haystack, $needle) !== false;
+        }
+
+        return function_exists('mb_stripos')
+            ? mb_stripos($haystack, $needle, 0, 'UTF-8') !== false
+            : stripos($haystack, $needle) !== false;
+    }
+
+    /**
+     * @return string[]
+     */
+    private function parseExtensions($raw): array
+    {
+        if ($raw === null || $raw === '' || $raw === []) {
+            return self::TEXT_EXTENSIONS;
+        }
+
+        $list = is_array($raw) ? $raw : explode(',', (string) $raw);
+        $result = [];
+
+        foreach ($list as $item) {
+            $ext = ltrim(strtolower(trim((string) $item)), '.');
+
+            if ($ext !== '' && in_array($ext, self::TEXT_EXTENSIONS, true)) {
+                $result[] = $ext;
+            }
+        }
+
+        if ($result === []) {
+            throw new AgentException('BAD_REQUEST', 'Нет разрешённых расширений в extensions', 400);
+        }
+
+        return array_values(array_unique($result));
+    }
+
+    private function writableFile(array $params): string
+    {
         $file = $this->textFile($params);
 
         foreach ($this->writeDenied as $denied) {
@@ -145,6 +450,15 @@ class Files
             }
         }
 
+        if (!is_writable($file)) {
+            throw new AgentException('NOT_WRITABLE', 'У PHP нет прав на запись в этот файл', 403);
+        }
+
+        return $file;
+    }
+
+    private function assertValidContent(string $content): void
+    {
         if (strlen($content) > self::MAX_SIZE) {
             throw new AgentException('TOO_LARGE', 'Содержимое больше 512 КБ', 413);
         }
@@ -152,19 +466,19 @@ class Files
         if ($content !== '' && preg_match('//u', $content) !== 1) {
             throw new AgentException('NOT_TEXT', 'Содержимое не в UTF-8', 415);
         }
+    }
 
-        if (!is_writable($file)) {
-            throw new AgentException('NOT_WRITABLE', 'У PHP нет прав на запись в этот файл', 403);
-        }
-
-        // Прежнее содержимое должно читаться: иначе его нечем будет вернуть
-        $before = $this->read($file);
+    private function assertExpectedHash(string $before, array $params): void
+    {
         $expected = strtolower(Agent::text($params, 'expected_hash'));
 
         if ($expected !== '' && !hash_equals(sha1($before), $expected)) {
             throw new AgentException('CONFLICT', 'Файл изменился после чтения, запись отклонена', 409);
         }
+    }
 
+    private function writeAtomic(string $file, string $content): void
+    {
         $written = file_put_contents($file, $content, LOCK_EX);
 
         if ($written === false || $written !== strlen($content)) {
@@ -176,13 +490,6 @@ class Files
         if (function_exists('opcache_invalidate')) {
             @opcache_invalidate($file, true);
         }
-
-        return [
-            'path' => $this->relative($file),
-            'size' => strlen($content),
-            'hash' => sha1($content),
-            'before' => ['size' => strlen($before), 'hash' => sha1($before), 'content' => $before],
-        ];
     }
 
     /**
