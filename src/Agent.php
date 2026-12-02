@@ -4,12 +4,20 @@ namespace ModxAgent;
 
 /**
  * Проверка доступа и выбор действия.
- * Настройки в системных настройках MODX:
- * modx_agent.api_key, modx_agent.allowed_ips, modx_agent.allow_write, modx_agent.allow_file_write, modx_agent.user.
+ * Настройки в системных настройках MODX: modx_agent.api_key, modx_agent.allowed_ips, modx_agent.user,
+ * modx_agent.allow_write, modx_agent.allow_file_write, modx_agent.allow_processors.
  */
 class Agent
 {
-    private const WRITE_ACTIONS = ['create_resource', 'update_resource', 'create_chunk', 'update_chunk', 'update_file'];
+    private const WRITE_ACTIONS = [
+        'create_resource', 'update_resource', 'create_chunk', 'update_chunk', 'update_file', 'run_processor',
+    ];
+
+    /**
+     * Процессоры, которые через агент не запускаются: файловый менеджер (в обход ограничений Files),
+     * пользователи и права, пакеты, источники файлов.
+     */
+    private const DENIED_PROCESSORS = ['browser/', 'security/', 'workspace/', 'source/'];
 
     /** @var \modX */
     private $modx;
@@ -85,6 +93,8 @@ class Agent
                 return (new Files())->one($params);
             case 'update_file':
                 return $this->updateFile($params);
+            case 'run_processor':
+                return $this->runProcessor($params);
         }
 
         throw new AgentException('UNKNOWN_ACTION', 'Неизвестное действие', 404);
@@ -187,7 +197,47 @@ class Agent
     }
 
     /**
-     * Проверка связи: версии агента, MODX и PHP, включена ли запись. Содержимое сайта не читает.
+     * Запуск процессора ядра MODX от имени modx_agent.user: то же, что делает админка.
+     * Нужен отдельный выключатель modx_agent.allow_processors. Границы задают права пользователя.
+     * Параметры: processor (например element/template/update), data (объект с параметрами процессора).
+     */
+    private function runProcessor(array $params): array
+    {
+        if (!$this->modx->getOption('modx_agent.allow_processors', null, false)) {
+            throw new AgentException('PROCESSORS_DISABLED', 'Процессоры выключены: modx_agent.allow_processors', 403);
+        }
+
+        $processor = trim(self::text($params, 'processor'), '/');
+
+        if (preg_match('#^[a-z0-9_]+(/[a-z0-9_]+)+$#', $processor) !== 1) {
+            throw new AgentException('BAD_REQUEST', 'Нужен processor вида element/template/update', 400);
+        }
+
+        foreach (self::DENIED_PROCESSORS as $prefix) {
+            if (strpos($processor, $prefix) === 0) {
+                throw new AgentException('FORBIDDEN_PROCESSOR', 'Этот раздел процессоров закрыт: ' . $prefix, 403);
+            }
+        }
+
+        $data = $params['data'] ?? [];
+
+        if (!is_array($data)) {
+            throw new AgentException('BAD_REQUEST', 'data должен быть объектом', 400);
+        }
+
+        // Настройки самого агента (ключ, выключатели) через агент не меняются
+        if (strpos($processor, 'setting') !== false && stripos((string) json_encode($data), 'modx_agent.') !== false) {
+            throw new AgentException('FORBIDDEN_PROCESSOR', 'Настройки modx_agent.* меняются только в админке', 403);
+        }
+
+        return [
+            'processor' => $processor,
+            'response' => (new Writer($this->modx))->full($processor, $data),
+        ];
+    }
+
+    /**
+     * Проверка связи: версии агента, MODX и PHP, что включено. Содержимое сайта не читает.
      */
     private function ping(): array
     {
@@ -201,6 +251,7 @@ class Agent
             'time' => date('c'),
             'write' => $write,
             'file_write' => $write && (bool) $this->modx->getOption('modx_agent.allow_file_write', null, false),
+            'processors' => $write && (bool) $this->modx->getOption('modx_agent.allow_processors', null, false),
         ];
     }
 

@@ -3,7 +3,7 @@
 namespace ModxAgent;
 
 /**
- * Запись через штатные процессоры MODX от имени пользователя modx_agent.user в контексте mgr.
+ * Запуск штатных процессоров MODX от имени пользователя modx_agent.user в контексте mgr.
  * Процессоры сами проверяют права, вызывают события плагинов и сбрасывают кеш.
  * Способ перенесён из ai-editor (ProcessorRunner).
  */
@@ -18,10 +18,30 @@ class Writer
     }
 
     /**
-     * Выполняет процессор и возвращает его объект. При ошибке процессора бросает AgentException.
-     * Пользователь и контекст запроса возвращаются в любом случае.
+     * Выполняет процессор и возвращает его объект (для создания и изменения).
      */
     public function run(string $action, array $data): array
+    {
+        return (array) $this->execute($action, $data)->getObject();
+    }
+
+    /**
+     * Выполняет процессор и возвращает его ответ целиком (для списков и произвольных процессоров).
+     */
+    public function full(string $action, array $data): array
+    {
+        $response = $this->execute($action, $data)->getResponse();
+
+        return is_array($response) ? $response : ['output' => (string) $response];
+    }
+
+    /**
+     * При ошибке процессора бросает AgentException.
+     * Пользователь и контекст запроса возвращаются в любом случае.
+     *
+     * @return \modProcessorResponse
+     */
+    private function execute(string $action, array $data)
     {
         $user = $this->user();
         $previousUser = $this->modx->user;
@@ -64,7 +84,7 @@ class Writer
                 throw new AgentException('PROCESSOR_ERROR', $message !== '' ? $message : 'Процессор вернул ошибку', 422);
             }
 
-            return (array) $response->getObject();
+            return $response;
         } finally {
             // Возвращаем контекст, пока в $modx->user наш пользователь, потом пользователя запроса
             $this->modx->user = $user;
