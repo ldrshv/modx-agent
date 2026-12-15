@@ -5,7 +5,7 @@
  * Роутер, ZoomX и установка через менеджер пакетов не нужны.
  */
 
-define('MODX_AGENT', '0.8.0');
+define('MODX_AGENT', '0.9.0');
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -14,7 +14,7 @@ header('X-Robots-Tag: noindex, nofollow');
 function modx_agent_respond(int $status, array $payload): void
 {
     http_response_code($status);
-    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR);
     exit;
 }
 
@@ -64,12 +64,18 @@ try {
 
     require_once __DIR__ . '/src/Products.php';
     $products = new ModxAgent\Products($modx);
+    require_once __DIR__ . '/src/Media.php';
+    $media = new ModxAgent\Media($modx);
+    if (in_array($action,$media->actions(),true)) {
+        modx_agent_respond(200,['ok'=>true,'data'=>$media->run($action,$params)]);
+    }
     if (in_array($action, ModxAgent\Products::ACTIONS, true)) {
         $data = $products->run($action, $params);
     } else {
         $data = $agent->run($action, $params);
         if ($action === 'ping') {
             $data['minishop2'] = $products->info();
+            $data['media_actions'] = $media->actions();
         }
     }
     modx_agent_respond(200, ['ok' => true, 'data' => $data]);
