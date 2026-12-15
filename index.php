@@ -5,7 +5,8 @@
  * Роутер, ZoomX и установка через менеджер пакетов не нужны.
  */
 
-define('MODX_AGENT', '0.10.0');
+define('MODX_AGENT', '0.10.1');
+$showAgentTrace = false;
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -57,6 +58,7 @@ try {
 
     $agent = new ModxAgent\Agent($modx);
     $agent->authorize();
+    $showAgentTrace = (string)$modx->getOption('modx_agent.debug_trace', null, '0') === '1';
 
     $body = json_decode((string) file_get_contents('php://input'), true);
     $params = array_merge($_GET, is_array($body) ? $body : []);
@@ -90,5 +92,17 @@ try {
 } catch (ModxAgent\AgentException $exception) {
     modx_agent_fail($exception->getStatus(), $exception->getErrorCode(), $exception->getMessage());
 } catch (Throwable $exception) {
-    modx_agent_fail(500, 'SERVER_ERROR', 'Внутренняя ошибка modx-agent');
+    $id = uniqid('ma-');
+    $message = 'Внутренняя ошибка modx-agent [' . $id . ']';
+    $safe = static function (string $s): string {
+        return substr(preg_replace('/[^A-Za-z0-9_.:>{}-]/', '_', $s), 0, 100);
+    };
+    $lines = [$safe(get_class($exception)) . ' at ' . $safe(basename($exception->getFile())) . ':' . $exception->getLine()];
+    foreach (array_slice($exception->getTrace(), 0, 15) as $i => $frame) {
+        $call = ($frame['class'] ?? '') . ($frame['type'] ?? '') . ($frame['function'] ?? '');
+        $lines[] = '#' . $i . ' ' . $safe(basename($frame['file'] ?? 'internal')) . ':' . ($frame['line'] ?? 0) . ' ' . $safe($call) . '()';
+    }
+    $trace = implode("\n", $lines);
+    error_log('[modx-agent ' . $id . '] ' . implode(' | ', $lines));
+    modx_agent_fail(500, 'SERVER_ERROR', $showAgentTrace ? $message . "\n" . $trace : $message);
 }
