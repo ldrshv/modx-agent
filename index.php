@@ -5,7 +5,7 @@
  * Роутер, ZoomX и установка через менеджер пакетов не нужны.
  */
 
-define('MODX_AGENT', '0.9.0');
+define('MODX_AGENT', '0.10.0');
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -69,12 +69,20 @@ try {
     if (in_array($action,$media->actions(),true)) {
         modx_agent_respond(200,['ok'=>true,'data'=>$media->run($action,$params)]);
     }
-    if (in_array($action, ModxAgent\Products::ACTIONS, true)) {
+    require_once __DIR__ . '/src/Options.php';
+    $options = new ModxAgent\Options($modx);
+    if (in_array($action, ModxAgent\Options::ACTIONS, true)) {
+        $data = $options->run($action, $params);
+    } elseif (in_array($action, ModxAgent\Products::ACTIONS, true)) {
         $data = $products->run($action, $params);
+        if ($action === 'get_product') {
+            $data += $options->available($data);
+        }
     } else {
         $data = $agent->run($action, $params);
         if ($action === 'ping') {
             $data['minishop2'] = $products->info();
+            if ($data['minishop2']['installed']) $data['minishop2']['actions'] = array_merge($data['minishop2']['actions'], ModxAgent\Options::ACTIONS);
             $data['media_actions'] = $media->actions();
         }
     }
