@@ -108,7 +108,7 @@ class Products
         $card['id']=$id;
         $card['options']=[];
         $q=$this->m->newQuery('msProductOption',['product_id'=>$id]);
-        $q->sortby('key','ASC');
+        $q->sortby($this->m->escape('key'),'ASC');
         $q->sortby('value','ASC');
         foreach ($this->m->getIterator('msProductOption',$q) as $opt) {
             $k=$opt->get('key');
