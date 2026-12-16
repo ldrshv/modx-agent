@@ -80,9 +80,13 @@ class Products
             }
             $data = array_replace($data,$f,['class_key'=>'msProduct','syncsite'=>1]);
             foreach (array_replace($before['options'] ?? [],$options) as $key=>$values) $data['options-'.$key]=$values;
-            $r = $m->runProcessor('mgr/product/'.($create?'create':'update'),$data,['processors_path'=>$this->path.'processors/']);
-            if (!$r || $r->isError()) throw new AgentException('PROCESSOR_ERROR',$r ? (string)$r->getMessage() : 'Нет ответа',422);
-            $id = $create ? (int)($r->getObject()['id'] ?? 0) : $p['id'];
+            $r = $m->runProcessor('resource/'.($create?'create':'update'),$data);
+            if (!$r || $r->isError()) {
+                $msg = $r ? (string)$r->getMessage() : 'Нет ответа';
+                foreach ($r ? (array)$r->getFieldErrors() : [] as $e) $msg .= '; '.$e->field.': '.$e->message;
+                throw new AgentException('PROCESSOR_ERROR',$msg,422);
+            }
+            $id = $create ? (int)(((array)$r->getObject())['id'] ?? 0) : $p['id'];
             if (!$id) throw new AgentException('UNKNOWN','Проверьте каталог, не повторяйте автоматически',500);
             return ['id'=>$id,'verify_with'=>'get_product'];
         } finally {

@@ -5,7 +5,7 @@
  * Роутер, ZoomX и установка через менеджер пакетов не нужны.
  */
 
-define('MODX_AGENT', '0.10.1');
+define('MODX_AGENT', '0.10.2');
 $showAgentTrace = false;
 
 header('Content-Type: application/json; charset=utf-8');
@@ -98,6 +98,8 @@ try {
         return substr(preg_replace('/[^A-Za-z0-9_.:>{}-]/', '_', $s), 0, 100);
     };
     $lines = [$safe(get_class($exception)) . ' at ' . $safe(basename($exception->getFile())) . ':' . $exception->getLine()];
+    $text = preg_replace('/[\x00-\x1F\x7F]+/', ' ', str_replace(dirname(__DIR__), '', $exception->getMessage()));
+    $lines[] = 'message: ' . (function_exists('mb_substr') ? mb_substr($text, 0, 300) : substr($text, 0, 300));
     foreach (array_slice($exception->getTrace(), 0, 15) as $i => $frame) {
         $call = ($frame['class'] ?? '') . ($frame['type'] ?? '') . ($frame['function'] ?? '');
         $lines[] = '#' . $i . ' ' . $safe(basename($frame['file'] ?? 'internal')) . ':' . ($frame['line'] ?? 0) . ' ' . $safe($call) . '()';
