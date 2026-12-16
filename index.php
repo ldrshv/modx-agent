@@ -5,7 +5,7 @@
  * Роутер, ZoomX и установка через менеджер пакетов не нужны.
  */
 
-define('MODX_AGENT', '0.10.3');
+define('MODX_AGENT', '0.10.4');
 $showAgentTrace = false;
 
 header('Content-Type: application/json; charset=utf-8');

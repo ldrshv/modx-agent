@@ -47,8 +47,7 @@ final class Options
     {
         $m = $this->m;
         list($limit,$offset) = Agent::page($p,50,100);
-        $class = 'msOption';
-        $q = $m->newQuery($class);
+        $q = $m->newQuery('msOption');
         if ($action === 'list_category_options') {
             $id = $p['category_id'] ?? null;
             if (!is_int($id) || $id < 1) throw new AgentException('BAD_REQUEST','Нужен ID категории',400);
@@ -66,27 +65,35 @@ final class Options
             $opt = $key === '' ? null : $m->getObject('msOption',['key'=>$key]);
             if (!$opt) throw new AgentException('NOT_FOUND','Опция не найдена',404);
             if ($action === 'get_product_option') return $opt->toArray();
-            $class = 'msProductOption';
-            $q = $m->newQuery($class,['key'=>$key]);
-            $q->sortby('product_id','ASC');
+            return $this->values($key,$limit,$offset);
         }
-        $values = $class === 'msProductOption';
-        $q->sortby($values ? 'value' : 'msOption.id','ASC');
+        $q->sortby('msOption.id','ASC');
         $q->limit($limit+1,$offset);
         $items = [];
         $more = false;
         $n = 0;
-        foreach ($m->getIterator($class,$q) as $row) {
+        foreach ($m->getIterator('msOption',$q) as $row) {
             if ($n++ >= $limit) { $more = true; break; }
-            if ($values) {
-                $product = $m->getObject('modResource',['id'=>$row->get('product_id'),'class_key'=>'msProduct','deleted'=>0]);
-                if ($product && $product->checkPolicy('view') && !in_array($row->get('value'),$items,true)) $items[] = $row->get('value');
-            } else {
-                $item = $row->toArray();
-                if ($action === 'list_category_options') $item['required'] = (bool)$row->get('is_required');
-                $items[] = $item;
-            }
+            $item = $row->toArray();
+            if ($action === 'list_category_options') $item['required'] = (bool)$row->get('is_required');
+            $items[] = $item;
         }
-        return compact('items','limit','offset','more') + ['next_offset'=>$more ? $offset+$limit : null,'pagination'=>$values ? 'source_rows' : 'options'];
+        return compact('items','limit','offset','more') + ['next_offset'=>$more ? $offset+$limit : null,'pagination'=>'options'];
+    }
+
+    private function values(string $key, $limit, $offset): array
+    {
+        $q = $this->m->newQuery('msProductOption');
+        $q->innerJoin('modResource','Res','Res.id = msProductOption.product_id');
+        $q->where(['msProductOption.key'=>$key,'msProductOption.value:!='=>'','Res.class_key'=>'msProduct','Res.deleted'=>0]);
+        $q->distinct();
+        $q->select('msProductOption.value');
+        $q->sortby('msProductOption.value','ASC');
+        $q->limit($limit+1,$offset);
+        if (!$q->prepare() || !$q->stmt->execute()) throw new AgentException('QUERY_ERROR','Не удалось прочитать значения опции',500);
+        $items = $q->stmt->fetchAll(\PDO::FETCH_COLUMN);
+        $more = count($items) > $limit;
+        if ($more) array_pop($items);
+        return compact('items','limit','offset','more') + ['next_offset'=>$more ? $offset+$limit : null,'pagination'=>'values'];
     }
 }
