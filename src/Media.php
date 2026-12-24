@@ -4,8 +4,10 @@ final class Media
 {
     private $m;
     private $path;
-    public function __construct(\modX $m)
+    private $access;
+    public function __construct(\modX $m, Access $access)
     {
+        $this->access = $access;
         $this->m=$m;
         $this->path=rtrim($m->getOption('minishop2.core_path',null,MODX_CORE_PATH.'components/minishop2/'),'/').'/';
     }
@@ -14,9 +16,9 @@ final class Media
         $m=$this->m;
         $shop=is_file($this->path.'model/minishop2/minishop2.class.php');
         $a=$shop?['list_product_images']:[];
-        if ($m->getOption('modx_agent.allow_write',null,false)) {
+        if ($this->access->allows('content.write')) {
             $a[]='set_tv_value';
-            if ($m->getOption('modx_agent.allow_file_write',null,false) && function_exists('imagecreatefromstring')) {
+            if ($this->access->allows('images.upload') && function_exists('imagecreatefromstring')) {
                 $a[]='upload_image'; $a[]='upload_tv_image';
                 if ($shop && is_file($this->path.'processors/mgr/gallery/upload.class.php')) $a[]='upload_product_image';
             }

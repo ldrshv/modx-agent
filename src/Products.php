@@ -6,8 +6,10 @@ class Products
     private const FIELDS = ['pagetitle','longtitle','description','introtext','content','article','price','old_price','weight','made_in'];
     private $m;
     private $path;
-    public function __construct(\modX $m)
+    private $access;
+    public function __construct(\modX $m, Access $access)
     {
+        $this->access = $access;
         $this->m = $m;
         $this->path = rtrim($m->getOption('minishop2.core_path', null, MODX_CORE_PATH.'components/minishop2/'), '/').'/';
     }
@@ -15,7 +17,7 @@ class Products
     {
         $installed = is_file($this->path.'model/minishop2/minishop2.class.php');
         $actions = $installed ? array_slice(self::ACTIONS, 0, 2) : [];
-        if ($installed && $this->m->getOption('modx_agent.allow_write', null, false)) {
+        if ($installed && $this->access->allows('content.write')) {
             foreach (['create','update'] as $op) {
                 if (is_file($this->path.'processors/mgr/product/'.$op.'.class.php')) $actions[] = $op.'_product';
             }

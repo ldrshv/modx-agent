@@ -56,6 +56,7 @@ try {
     $modx = new modX();
     $modx->initialize('web', ['session_enabled' => false]);
 
+    require_once __DIR__ . '/src/Access.php';
     $agent = new ModxAgent\Agent($modx);
     $agent->authorize();
     $showAgentTrace = (string)$modx->getOption('modx_agent.debug_trace', null, '0') === '1';
@@ -63,12 +64,8 @@ try {
     $body = json_decode((string) file_get_contents('php://input'), true);
     $params = array_merge($_GET, is_array($body) ? $body : []);
     $action = ModxAgent\Agent::text($params, 'action');
-    require_once __DIR__ . '/src/Access.php';
     require_once __DIR__ . '/src/RequestPolicy.php';
-    $access = new ModxAgent\Access(
-        $modx->getOption('modx_agent.access', null, 'read'),
-        $modx->getOption('modx_agent.connection_access', null, 'read')
-    );
+    $access = $agent->access();
     ModxAgent\RequestPolicy::check($access, $action, $params);
 
     require_once __DIR__ . '/src/Database.php';
@@ -83,9 +80,9 @@ try {
     }
 
     require_once __DIR__ . '/src/Products.php';
-    $products = new ModxAgent\Products($modx);
+    $products = new ModxAgent\Products($modx, $access);
     require_once __DIR__ . '/src/Media.php';
-    $media = new ModxAgent\Media($modx);
+    $media = new ModxAgent\Media($modx, $access);
     if (in_array($action,$media->actions(),true)) {
         modx_agent_respond(200,['ok'=>true,'data'=>$media->run($action,$params)]);
     }
@@ -103,7 +100,7 @@ try {
         if ($action === 'ping') {
             $data['access'] = $access->role();
             foreach (['write'=>'content.write', 'file_write'=>'files.write', 'processors'=>'processors.run'] as $key => $permission) {
-                $data[$key] = !empty($data[$key]) && $access->allows($permission);
+                $data[$key] = $access->allows($permission);
             }
             $data['minishop2'] = $products->info();
             if ($data['minishop2']['installed']) $data['minishop2']['actions'] = array_merge($data['minishop2']['actions'], ModxAgent\Options::ACTIONS);

@@ -5,7 +5,7 @@ namespace ModxAgent;
 /**
  * Проверка доступа и выбор действия.
  * Настройки в системных настройках MODX: modx_agent.api_key, modx_agent.allowed_ips, modx_agent.user,
- * modx_agent.allow_write, modx_agent.allow_file_write, modx_agent.allow_processors.
+ * modx_agent.access, modx_agent.connection_access.
  */
 class Agent
 {
@@ -31,10 +31,17 @@ class Agent
 
     /** @var \modX */
     private $modx;
+    private $access;
+
+    public function access(): Access
+    {
+        return $this->access;
+    }
 
     public function __construct(\modX $modx)
     {
         $this->modx = $modx;
+        $this->access = Access::fromModx($modx);
     }
 
     /**
@@ -181,7 +188,7 @@ class Agent
     }
 
     /**
-     * Запись разрешена только запросом POST и только при modx_agent.allow_write = Да.
+     * Запись требует POST и права content.write.
      */
     private function assertWritable(): void
     {
@@ -189,19 +196,19 @@ class Agent
             throw new AgentException('METHOD_NOT_ALLOWED', 'Запись только запросом POST', 405);
         }
 
-        if (!$this->modx->getOption('modx_agent.allow_write', null, false)) {
-            throw new AgentException('WRITE_DISABLED', 'Запись выключена: modx_agent.allow_write', 403);
+        if (!$this->access->allows('content.write')) {
+            throw new AgentException('WRITE_DISABLED', 'Запись выключена', 403);
         }
     }
 
     /**
-     * Создание или изменение файла (create, update, edit). Нужен отдельный выключатель modx_agent.allow_file_write.
+     * Создание или изменение файла требует files.write.
      * Параметр clear_cache сбрасывает кеш MODX после записи.
      */
     private function writeFile(array $params, string $method): array
     {
-        if (!$this->modx->getOption('modx_agent.allow_file_write', null, false)) {
-            throw new AgentException('FILE_WRITE_DISABLED', 'Запись файлов выключена: modx_agent.allow_file_write', 403);
+        if (!$this->access->allows('files.write')) {
+            throw new AgentException('FILE_WRITE_DISABLED', 'Запись файлов выключена', 403);
         }
 
         $files = new Files();
@@ -258,8 +265,8 @@ class Agent
             }
         }
 
-        if ($needsFileWrite && !$this->modx->getOption('modx_agent.allow_file_write', null, false)) {
-            throw new AgentException('FILE_WRITE_DISABLED', 'Запись файлов выключена: modx_agent.allow_file_write', 403);
+        if ($needsFileWrite && !$this->access->allows('files.write')) {
+            throw new AgentException('FILE_WRITE_DISABLED', 'Запись файлов выключена', 403);
         }
 
         $files = new Files();
@@ -324,13 +331,13 @@ class Agent
 
     /**
      * Запуск процессора ядра MODX от имени modx_agent.user: то же, что делает админка.
-     * Нужен отдельный выключатель modx_agent.allow_processors. Границы задают права пользователя.
+     * Необходимы processors.run и права пользователя.
      * Параметры: processor (например element/template/update), data (объект с параметрами процессора).
      */
     private function runProcessor(array $params): array
     {
-        if (!$this->modx->getOption('modx_agent.allow_processors', null, false)) {
-            throw new AgentException('PROCESSORS_DISABLED', 'Процессоры выключены: modx_agent.allow_processors', 403);
+        if (!$this->access->allows('processors.run')) {
+            throw new AgentException('PROCESSORS_DISABLED', 'Процессоры выключены', 403);
         }
 
         $processor = trim(self::text($params, 'processor'), '/');
@@ -368,7 +375,7 @@ class Agent
     private function ping(): array
     {
         $version = (array) $this->modx->getVersionData();
-        $write = (bool) $this->modx->getOption('modx_agent.allow_write', null, false);
+        $write = $this->access->allows('content.write');
 
         return [
             'agent' => MODX_AGENT,
@@ -376,8 +383,8 @@ class Agent
             'php' => PHP_VERSION,
             'time' => date('c'),
             'write' => $write,
-            'file_write' => $write && (bool) $this->modx->getOption('modx_agent.allow_file_write', null, false),
-            'processors' => $write && (bool) $this->modx->getOption('modx_agent.allow_processors', null, false),
+            'file_write' => $this->access->allows('files.write'),
+            'processors' => $this->access->allows('processors.run'),
         ];
     }
 
