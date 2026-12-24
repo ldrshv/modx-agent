@@ -82,7 +82,7 @@ final class Media
                 $v=substr($root.'/'.$file['path'],strlen($base)+1);
             } else {
                 $v=$p['value']??null;
-                $this->ensure(is_string($v) && strlen($v)<=524288 && in_array($type,['text','textarea','migx'],true) && !preg_match('/^\s*@/',$v));
+                $this->ensure(is_string($v) && in_array($type,['text','textarea','migx'],true) && !preg_match('/^\s*@/',$v));
                 if ($type==='migx') {
                     $rows=json_decode($v);
                     $this->ensure(is_array($rows),'Ожидается JSON-массив');
@@ -101,15 +101,33 @@ final class Media
             $m->user=$old;
         }
     }
+    private function memoryFor(float $bytes): void
+    {
+        $limit=trim((string)ini_get('memory_limit'));
+        if ($limit==='-1') return;
+        if (!preg_match('/^(\d+)\s*([KMG]?)$/iD',$limit,$m)) {
+            throw new AgentException('CONFIG_ERROR','Не удалось определить memory_limit',500);
+        }
+        $units=[''=>1,'K'=>1024,'M'=>1048576,'G'=>1073741824];
+        $available=(float)$m[1]*$units[strtoupper($m[2])]-memory_get_usage(true);
+        if ($bytes > $available*0.8) {
+            throw new AgentException('IMAGE_MEMORY','Недостаточно памяти для обработки изображения',503);
+        }
+    }
     private function image(array $p): array
     {
         $b=$p['image_base64']??'';
-        $this->ensure(is_string($b) && strlen($b)<=5592408);
+        $this->ensure(is_string($b) && $b!=='','Нужно изображение в Base64');
+        $this->memoryFor(strlen($b));
         $raw=base64_decode($b,true);
-        $this->ensure($raw!==false && strlen($raw)<=4194304);
+        $this->ensure($raw!==false && $raw!=='','Некорректный Base64');
         $i=@getimagesizefromstring($raw);
         $ext=[1=>'gif',2=>'jpg',3=>'png',18=>'webp'][$i[2]??0]??'';
-        $this->ensure($ext && $i[0]*$i[1]<=12000000 && @imagecreatefromstring($raw),'Неподдерживаемое изображение');
+        $this->ensure($ext && $i[0]>0 && $i[1]>0,'Неподдерживаемое изображение');
+        $this->memoryFor(8.0*$i[0]*$i[1]+strlen($raw));
+        $image=@imagecreatefromstring($raw);
+        $this->ensure($image!==false,'Ошибка декодирования изображения');
+        unset($image);
         $stem=pathinfo(Agent::text($p,'filename'),PATHINFO_FILENAME) ?: 'img-'.bin2hex(random_bytes(8));
         $this->ensure(preg_match('/^[a-z0-9_-]{1,96}$/iD',$stem),'Имя: латиница, цифры, дефис, подчёркивание');
         return [$raw,$stem.'.'.$ext,$ext];
