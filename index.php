@@ -63,6 +63,13 @@ try {
     $body = json_decode((string) file_get_contents('php://input'), true);
     $params = array_merge($_GET, is_array($body) ? $body : []);
     $action = ModxAgent\Agent::text($params, 'action');
+    require_once __DIR__ . '/src/Access.php';
+    require_once __DIR__ . '/src/RequestPolicy.php';
+    $access = new ModxAgent\Access(
+        $modx->getOption('modx_agent.access', null, 'read'),
+        $modx->getOption('modx_agent.connection_access', null, 'read')
+    );
+    ModxAgent\RequestPolicy::check($access, $action, $params);
 
     require_once __DIR__ . '/src/Products.php';
     $products = new ModxAgent\Products($modx);
@@ -83,6 +90,10 @@ try {
     } else {
         $data = $agent->run($action, $params);
         if ($action === 'ping') {
+            $data['access'] = $access->role();
+            foreach (['write'=>'content.write', 'file_write'=>'files.write', 'processors'=>'processors.run'] as $key => $permission) {
+                $data[$key] = !empty($data[$key]) && $access->allows($permission);
+            }
             $data['minishop2'] = $products->info();
             if ($data['minishop2']['installed']) $data['minishop2']['actions'] = array_merge($data['minishop2']['actions'], ModxAgent\Options::ACTIONS);
             $data['media_actions'] = $media->actions();
