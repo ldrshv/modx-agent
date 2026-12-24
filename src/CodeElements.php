@@ -4,6 +4,7 @@ namespace ModxAgent;
 final class CodeElements
 {
     public const ACTIONS = [
+        'search_elements' => ['search', false],
         'list_snippets' => ['modSnippet', true],
         'get_snippet' => ['modSnippet', false],
         'list_plugins' => ['modPlugin', true],
@@ -19,6 +20,10 @@ final class CodeElements
 
     public function run(string $action, array $params): array
     {
+        if ($action === 'search_elements') {
+            require_once __DIR__ . '/ElementSearch.php';
+            return (new ElementSearch($this->modx, $this))->run($params);
+        }
         list($class, $list) = self::ACTIONS[$action];
         $plugin = $class === 'modPlugin';
         $fields = ['id', 'name', 'description', 'category', 'static', 'static_file'];
@@ -70,7 +75,7 @@ final class CodeElements
         return $data;
     }
 
-    private function staticFile($element): array
+    public function staticFile($element): array
     {
         $source = is_callable([$element, 'getSourceFile']) ? (string) $element->getSourceFile() : '';
         foreach (['@core/' => MODX_CORE_PATH, '@base/' => MODX_BASE_PATH] as $alias => $root) {
