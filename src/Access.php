@@ -12,6 +12,14 @@ final class Access
 
     private $level;
 
+    public static function fromModx(\modX $modx): self
+    {
+        return new self(
+            $modx->getOption('modx_agent.access', null, 'read'),
+            $modx->getOption('modx_agent.connection_access', null, 'read')
+        );
+    }
+
     public function __construct($siteRole = null, $connectionRole = null)
     {
         $this->level = min(self::rank($siteRole), self::rank($connectionRole));
