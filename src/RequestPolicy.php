@@ -4,6 +4,7 @@ namespace ModxAgent;
 final class RequestPolicy
 {
     private const READ = [
+        'list_snippets','get_snippet','list_plugins','get_plugin',
         'ping','list_resources','get_resource','list_chunks','get_chunk','list_templates','get_template',
         'list_tvs','get_tv','list_files','get_file','get_files','search_files','list_products','get_product',
         'list_product_images','list_product_options','get_product_option','list_category_options','list_option_values',

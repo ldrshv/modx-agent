@@ -71,6 +71,12 @@ try {
     );
     ModxAgent\RequestPolicy::check($access, $action, $params);
 
+    require_once __DIR__ . '/src/CodeElements.php';
+    if (isset(ModxAgent\CodeElements::ACTIONS[$action])) {
+        $data = (new ModxAgent\CodeElements($modx))->run($action, $params);
+        modx_agent_respond(200, ['ok' => true, 'data' => $data]);
+    }
+
     require_once __DIR__ . '/src/Products.php';
     $products = new ModxAgent\Products($modx);
     require_once __DIR__ . '/src/Media.php';
