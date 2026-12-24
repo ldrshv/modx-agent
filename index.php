@@ -71,6 +71,11 @@ try {
     );
     ModxAgent\RequestPolicy::check($access, $action, $params);
 
+    require_once __DIR__ . '/src/Database.php';
+    if (in_array($action, ModxAgent\Database::ACTIONS, true)) {
+        $data = (new ModxAgent\Database($modx))->run($action, $params);
+        modx_agent_respond(200, ['ok' => true, 'data' => $data]);
+    }
     require_once __DIR__ . '/src/CodeElements.php';
     if (isset(ModxAgent\CodeElements::ACTIONS[$action])) {
         $data = (new ModxAgent\CodeElements($modx))->run($action, $params);
